@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Neon Rush: Coin Hunter</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070b1c;color:#fff;font-family:system-ui,Segoe UI,sans-serif}
+  body{display:flex;align-items:center;justify-content:center}
+  #game{position:relative;width:min(100vw,520px);height:min(100dvh,900px);overflow:hidden;background:linear-gradient(#101a3b,#080b1c);border:1px solid #27345f}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .hud{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+  .pill{background:#0a1029cc;border:1px solid #49e6ff66;border-radius:14px;padding:8px 12px;font-weight:800;font-size:14px;box-shadow:0 0 18px #21c9ff20}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:#050817a8;text-align:center}
+  .panel{width:100%;max-width:340px;padding:26px 20px;border:1px solid #46e8ff88;border-radius:24px;background:linear-gradient(145deg,#131f47ee,#090d22ee);box-shadow:0 0 35px #28dfff22}
+  h1{margin:0 0 8px;font-size:clamp(28px,8vw,40px);line-height:1.05;color:#61f1ff;text-shadow:0 0 18px #00cfff66}
+  p{color:#cbd5f8;line-height:1.5}
+  button{border:0;border-radius:14px;padding:13px 22px;font-size:17px;font-weight:900;color:#071021;background:linear-gradient(90deg,#5cf4ff,#a3ffce);box-shadow:0 6px 0 #178b9c;cursor:pointer}
+  button:active{transform:translateY(3px);box-shadow:0 3px 0 #178b9c}
+  .small{font-size:12px;color:#9eacd9;margin-top:15px}
+  .controls{position:absolute;bottom:20px;left:0;right:0;display:flex;justify-content:space-between;padding:0 20px;pointer-events:none}
+  .ctrl{pointer-events:auto;width:64px;height:64px;border-radius:50%;background:#0b143bcc;color:#72f4ff;border:1px solid #72f4ff88;font-size:27px;box-shadow:0 0 20px #25dfff22;touch-action:none}
+  @media(min-width:520px){.controls{opacity:.75}}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="c" width="520" height="900"></canvas>
+  <div class="hud">
+    <div class="pill">🪙 <span id="coins">0</span></div>
+    <div class="pill">SCORE <span id="score">0</span></div>
+    <div class="pill">BEST <span id="best">0</span></div>
+  </div>
+  <div class="controls">
+    <button class="ctrl" id="left" aria-label="Move left">◀</button>
+    <button class="ctrl" id="right" aria-label="Move right">▶</button>
+  </div>
+  <div id="overlay">
+    <div class="panel">
+      <h1>NEON RUSH</h1>
+      <h2>COIN HUNTER ✨</h2>
+      <p>Dash through the neon highway, collect coins and dodge the glowing blocks!</p>
+      <p><b>Controls:</b> ← → keys, A/D, or tap the buttons.</p>
+      <button id="start">START GAME</button>
+      <div class="small">Original mini-game • Works offline • Made for mobile</div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('c'), ctx=canvas.getContext('2d');
+const W=520,H=900;
+const $=id=>document.getElementById(id);
+let running=false, gameOver=false, lane=1, playerX=260, targetX=260;
+let score=0, coins=0, speed=5, roadOffset=0, spawnTimer=0, items=[], particles=[], last=0;
+let best=Number(localStorage.getItem('neonRushBest')||0);
+$('best').textContent=best;
+const lanes=[155,260,365];
+function reset(){
+  lane=1;playerX=targetX=lanes[1];score=coins=0;speed=5;roadOffset=0;spawnTimer=0;items=[];particles=[];
+  $('coins').textContent=0;$('score').textContent=0;
+}
+function move(dir){if(!running)return;lane=Math.max(0,Math.min(2,lane+dir));targetX=lanes[lane]}
+$('left').addEventListener('pointerdown',e=>{e.preventDefault();move(-1)});
+$('right').addEventListener('pointerdown',e=>{e.preventDefault();move(1)});
+window.addEventListener('keydown',e=>{if(['ArrowLeft','a','A'].includes(e.key)){e.preventDefault();move(-1)}if(['ArrowRight','d','D'].includes(e.key)){e.preventDefault();move(1)}if(e.key==='Enter'&&!running)start()});
+let touchX=null;
+canvas.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});
+canvas.addEventListener('touchend',e=>{if(touchX===null)return;let dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>25)move(dx>0?1:-1);touchX=null},{passive:true});
+$('start').onclick=start;
+function start(){reset();running=true;gameOver=false;$('overlay').style.display='none';last=performance.now();requestAnimationFrame(loop)}
+function end(){
+  running=false;gameOver=true;
+  best=Math.max(best,Math.floor(score));localStorage.setItem('neonRushBest',best);$('best').textContent=best;
+  $('overlay').style.display='flex';
+  $('overlay').innerHTML=`<div class="panel"><h1>GAME OVER</h1><h2>✨ ${Math.floor(score)} points</h2><p>You collected <b>${coins}</b> coins!</p><p>Best score: <b>${best}</b></p><button id="start">PLAY AGAIN</button><div class="small">One more run? Beat your high score!</div></div>`;
+  $('start').onclick=start;
+}
+function spawn(){
+  const l=Math.floor(Math.random()*3);
+  items.push({x:lanes[l],y:-60,lane:l,type:Math.random()<.58?'coin':'block',rot:0});
+}
+function drawRoad(){
+  ctx.fillStyle='#080b1c';ctx.fillRect(0,0,W,H);
+  // starfield
+  for(let i=0;i<45;i++){let x=(i*97)%W,y=((i*173+roadOffset*.18)%H);ctx.fillStyle=i%3?'#28345d':'#5feaff';ctx.globalAlpha=.3+(i%4)*.12;ctx.fillRect(x,y,2,2)}ctx.globalAlpha=1;
+  // road glow edges
+  ctx.fillStyle='#101a39';ctx.beginPath();ctx.moveTo(90,0);ctx.lineTo(430,0);ctx.lineTo(490,H);ctx.lineTo(30,H);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#29eaff';ctx.lineWidth=4;ctx.shadowBlur=18;ctx.shadowColor='#00dfff';
+  ctx.beginPath();ctx.moveTo(90,0);ctx.lineTo(30,H);ctx.moveTo(430,0);ctx.lineTo(490,H);ctx.stroke();ctx.shadowBlur=0;
+  // lane dividers
+  ctx.strokeStyle='#6478b455';ctx.lineWidth=3;ctx.setLineDash([35,35]);ctx.lineDashOffset=-roadOffset;
+  ctx.beginPath();ctx.moveTo(207,0);ctx.lineTo(165,H);ctx.moveTo(313,0);ctx.lineTo(355,H);ctx.stroke();ctx.setLineDash([]);
+  // road perspective stripes
+  ctx.strokeStyle='#2a3d6a';ctx.lineWidth=2;
+  for(let y=(roadOffset%100)-100;y<H;y+=100){let t=y/H;let left=90+(30-90)*t,right=430+(490-430)*t;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke()}
+}
+function drawPlayer(){
+  playerX+=(targetX-playerX)*.22;
+  const y=735;
+  ctx.save();ctx.translate(playerX,y);
+  ctx.shadowColor='#4ff8ff';ctx.shadowBlur=28;
+  // hoverboard
+  ctx.fillStyle='#48f2ff';ctx.beginPath();ctx.ellipse(0,37,42,10,0,0,Math.PI*2);ctx.fill();
+  // body
+  ctx.shadowBlur=18;ctx.fillStyle='#a8ffcf';ctx.beginPath();ctx.roundRect(-24,-28,48,58,13);ctx.fill();
+  // helmet
+  ctx.fillStyle='#5beaff';ctx.beginPath();ctx.arc(0,-38,22,Math.PI,0);ctx.lineTo(22,-28);ctx.quadraticCurveTo(0,-15,-22,-28);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#0c1734';ctx.fillRect(-14,-31,28,7);
+  ctx.restore();
+}
+function drawItems(){
+  for(const it of items){
+    ctx.save();ctx.translate(it.x,it.y);it.rot+=.06;ctx.rotate(it.rot);
+    if(it.type==='coin'){
+      ctx.shadowColor='#ffd84d';ctx.shadowBlur=22;ctx.fillStyle='#ffd84d';ctx.beginPath();ctx.arc(0,0,19,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#a66b09';ctx.font='bold 22px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('$',0,1);
+    }else{
+      ctx.shadowColor='#ff4f9a';ctx.shadowBlur=24;ctx.fillStyle='#ff4f9a';ctx.beginPath();ctx.roundRect(-28,-28,56,56,10);ctx.fill();
+      ctx.strokeStyle='#ffd5e7';ctx.lineWidth=3;ctx.strokeRect(-17,-17,34,34);
+    }ctx.restore();
+  }
+}
+function loop(now){
+ if(!running)return;
+ const dt=Math.min(32,now-last);last=now;
+ speed=Math.min(12,speed+dt*.00018);roadOffset+=speed*dt*.06;score+=dt*.018*speed;
+ spawnTimer+=dt;
+ if(spawnTimer>Math.max(420,900-speed*35)){spawn();spawnTimer=0}
+ items.forEach(it=>it.y+=speed*dt*.12);
+ for(let i=items.length-1;i>=0;i--){
+   const it=items[i];
+   if(it.y>700&&it.y<790&&Math.abs(it.x-playerX)<48){
+     if(it.type==='coin'){coins++;score+=80;for(let j=0;j<8;j++)particles.push({x:it.x,y:it.y,vx:(Math.random()-.5)*5,vy:(Math.random()-.5)*5,life:25});items.splice(i,1);continue}
+     else{end();return}
+   }
+   if(it.y>H+60)items.splice(i,1);
+ }
+ particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life--});particles=particles.filter(p=>p.life>0);
+ $('coins').textContent=coins;$('score').textContent=Math.floor(score);
+ drawRoad();drawItems();drawPlayer();
+ particles.forEach(p=>{ctx.fillStyle='#ffe36e';ctx.globalAlpha=p.life/25;ctx.fillRect(p.x,p.y,5,5)});ctx.globalAlpha=1;
+ requestAnimationFrame(loop);
+}
+drawRoad();drawPlayer();
+})();
+</script>
+</div>
+</body>
+</html>
